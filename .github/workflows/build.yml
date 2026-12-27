@@ -1,0 +1,48 @@
+name: Build ARNOTES.g3a (fx-CG50)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/therainbowphoenix/gint-docker:main
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate sample Arabic note
+        run: python3 tools/convert_ar.py --check sample/test_ar.txt
+
+      - name: Build ARNOTES.g3a for fx-CG50
+        run: |
+          rm -rf build-cg
+          fxsdk build-cg
+
+      - name: Verify binary & memory limits
+        run: |
+          test -f ARNOTES.g3a
+          SIZE=$(stat -c%s ARNOTES.g3a)
+          echo "ARNOTES.g3a size: ${SIZE} bytes"
+          if [ "${SIZE}" -gt 2097152 ]; then
+            echo "ERROR: ARNOTES.g3a exceeds 2 MiB safety limit!"
+            exit 1
+          fi
+          if command -v sh-elf-size >/dev/null 2>&1 && [ -f build-cg/arnotes ]; then
+            sh-elf-size build-cg/arnotes
+          fi
+          ls -lh ARNOTES.g3a
+
+      - name: Upload ARNOTES.g3a & sample note
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARNOTES-fxCG50
+          path: |
+            ARNOTES.g3a
+            sample/test_ar.txt

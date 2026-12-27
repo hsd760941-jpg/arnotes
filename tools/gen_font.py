@@ -598,7 +598,7 @@ def build_font_header() -> dict:
     lines.append("static const ar_glyph_t font_ascii[95] = {")
     for cp, w, rows in ascii_glyphs:
         ch = chr(cp)
-        safe = "space" if cp == 0x20 else ("backslash" if ch == "\\" else ("*/" if ch == "*" else ch))
+        safe = "space" if cp == 0x20 else ("backslash" if ch == "\\" else ("asterisk" if ch == "*" else ch))
         lines.append(fmt_glyph(cp, w, rows, f"U+{cp:04X} '{safe}'"))
     lines.append("};")
     lines.append("")

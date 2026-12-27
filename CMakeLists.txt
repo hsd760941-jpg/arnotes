@@ -12,7 +12,7 @@ set(SOURCES
     src/arabic.c
     src/render.c
     src/fs.c
-    src/input.c
+    src/search.c
     src/viewer.c
 )
 

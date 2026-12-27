@@ -27,7 +27,7 @@
 #define MAX_DIR_ENTRIES  256
 #define MAX_NAME_LEN     96
 #define MAX_PATH_LEN     256
-#define MAX_SEARCH_LEN   32
+#define MAX_SEARCH_LEN   96
 #define MAX_MATCHES      512
 #define MAX_LINE_GLYPHS  256
 
@@ -47,8 +47,17 @@
 #define COL_H2           C_RGB(10, 27, 31)  /* Cyan */
 #define COL_H3           C_RGB(13, 29, 17)  /* Mint */
 #define COL_BULLET       C_RGB(31, 20, 7)   /* Amber */
-#define COL_DIR          C_RGB(12, 23, 31)  /* Sky blue */
-#define COL_MATCH_BG     C_RGB(14, 10, 2)   /* Warm amber highlight */
+#define COL_DIR          C_RGB(31, 25, 11)  /* Warm gold folder name */
+#define COL_DIR_BADGE    C_RGB(31, 21, 5)   /* Gold/amber [DIR] badge */
+#define COL_DIR_BG       C_RGB(5, 4, 2)     /* Subtle warm tint on folder rows */
+#define COL_TXT_BADGE    C_RGB(9, 24, 18)   /* Clean teal/mint [TXT] badge */
+#define COL_KEY_BG       C_RGB(4, 6, 11)    /* Picker key tile bg */
+#define COL_KEY_SEL      C_RGB(7, 15, 26)   /* Picker focused tile bg */
+#define COL_KEY_BDR      C_RGB(9, 12, 18)
+#define COL_KEY_SEL_BDR  C_RGB(12, 26, 31)
+#define COL_SEARCH_GO    C_RGB(3, 14, 7)    /* Green Search button bg */
+#define COL_SEARCH_GOBDR C_RGB(6, 28, 12)   /* Green Search button border */
+#define COL_MATCH_BG     C_RGB(14, 10, 2)   /* Warm amber match highlight */
 #define COL_MATCH_CUR    C_RGB(22, 13, 2)   /* Active match highlight */
 #define COL_ACCENT       C_RGB(10, 21, 31)  /* Accent blue */
 #define COL_SCROLL_TRK   C_RGB(6, 8, 12)

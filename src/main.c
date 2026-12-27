@@ -1,6 +1,7 @@
 #include "config.h"
 #include "fs.h"
 #include "render.h"
+#include "search.h"
 #include "viewer.h"
 #include <gint/display.h>
 #include <gint/keyboard.h>
@@ -18,14 +19,16 @@ typedef struct {
     int top;
 } browser_t;
 
+/* SH-4A safe 32-bit unsigned size formatter (no %llu/%lld/%lu) */
 static void format_size(uint32_t bytes, char *out, size_t out_sz)
 {
-    if (bytes < 1024) {
-        snprintf(out, out_sz, "%luB", (unsigned long)bytes);
-    } else if (bytes < 1024 * 1024) {
-        snprintf(out, out_sz, "%luK", (unsigned long)((bytes + 512) / 1024));
+    unsigned int b = (unsigned int)bytes;
+    if (b < 1024U) {
+        snprintf(out, out_sz, "%uB", b);
+    } else if (b < 1024U * 1024U) {
+        snprintf(out, out_sz, "%uK", (b + 512U) / 1024U);
     } else {
-        snprintf(out, out_sz, "%luM", (unsigned long)(bytes / (1024 * 1024)));
+        snprintf(out, out_sz, "%uM", b / (1024U * 1024U));
     }
 }
 
@@ -82,26 +85,39 @@ static void browser_draw(const browser_t *b)
             if (idx >= b->count) break;
             const fs_entry_t *e = &b->entries[idx];
             int y = list_top + r * LINE_H;
+            int is_sel = (idx == b->sel);
 
-            if (idx == b->sel) {
-                drect(0, y, SCREEN_W - 8, y + LINE_H - 1, COL_BG_SEL);
+            /* Subtle separator line between last folder and first file */
+            if (idx > 0 && b->entries[idx - 1].is_dir && !e->is_dir && r > 0) {
+                drect(6, y, SCREEN_W - 12, y, COL_BORDER);
             }
 
+            if (is_sel) {
+                drect(0, y, SCREEN_W - 8, y + LINE_H - 1, COL_BG_SEL);
+                drect(0, y + 1, 2, y + LINE_H - 2, e->is_dir ? COL_DIR_BADGE : COL_H2);
+            } else if (e->is_dir) {
+                drect(0, y, SCREEN_W - 8, y + LINE_H - 1, COL_DIR_BG);
+            }
+
+            char disp[MAX_NAME_LEN];
+            ar_format_display_name(e->name, e->is_dir, disp, sizeof(disp));
+
             if (e->is_dir) {
-                r_draw_ascii(8, y + 1, "[DIR]", COL_DIR);
-                r_draw_text_box(50, SCREEN_W - 14, y + 1, e->name, strlen(e->name),
-                                COL_DIR, list_top, VIEW_BOTTOM, 1);
+                /* Distinct gold/amber [DIR] badge & folder name */
+                r_draw_ascii(8, y + 1, "[DIR]", COL_DIR_BADGE);
+                r_draw_text_box(48, SCREEN_W - 14, y + 1, disp, strlen(disp),
+                                is_sel ? COL_H1 : COL_DIR, list_top, VIEW_BOTTOM, 1);
             } else {
                 char sz[16];
                 format_size(e->size, sz, sizeof(sz));
                 int sz_w = r_measure_ascii(sz);
-                uint16_t name_col = e->is_txt ? COL_TEXT : COL_TEXT_DIM;
-                const char *badge = e->is_txt ? "TXT" : "FILE";
-                uint16_t badge_col = e->is_txt ? COL_OK : COL_TEXT_DIM;
+                const char *badge = e->is_txt ? "[TXT]" : "[--]";
+                uint16_t badge_col = e->is_txt ? COL_TXT_BADGE : COL_TEXT_DIM;
+                uint16_t name_col = e->is_txt ? (is_sel ? COL_H2 : COL_TEXT) : COL_TEXT_DIM;
 
                 r_draw_ascii(8, y + 1, badge, badge_col);
                 r_draw_ascii(SCREEN_W - 12 - sz_w, y + 1, sz, COL_TEXT_DIM);
-                r_draw_text_box(46, SCREEN_W - 18 - sz_w, y + 1, e->name, strlen(e->name),
+                r_draw_text_box(48, SCREEN_W - 18 - sz_w, y + 1, disp, strlen(disp),
                                 name_col, list_top, VIEW_BOTTOM, 1);
             }
         }
@@ -112,8 +128,7 @@ static void browser_draw(const browser_t *b)
         }
     }
 
-    int at_arnotes = (strcmp(b->cwd, ARNOTES_ROOT) == 0);
-    r_draw_fkeybar("PgUp", "PgDn", "", "", at_arnotes ? "Root" : "Notes", "Exit");
+    r_draw_fkeybar("PgUp", "PgDn", "", "", "Root", "Exit");
     dupdate();
 }
 
@@ -172,17 +187,19 @@ int main(void)
             b.sel += rows_vis;
             if (b.count > 0 && b.sel >= b.count) b.sel = b.count - 1;
         } else if (ev.key == KEY_F5) {
+            /* Jump directly back to \fls0\ARNOTES\ */
             b.status_msg[0] = '\0';
-            if (strcmp(b.cwd, ARNOTES_ROOT) == 0) {
-                browser_load(&b, FLS_ROOT);
-            } else if (fs_dir_exists(ARNOTES_ROOT)) {
+            if (fs_dir_exists(ARNOTES_ROOT)) {
                 browser_load(&b, ARNOTES_ROOT);
             } else {
                 snprintf(b.status_msg, sizeof(b.status_msg),
                          "\\fls0\\ARNOTES\\ folder does not exist.");
             }
         } else if (ev.key == KEY_EXIT || ev.key == KEY_F6) {
-            if (strcmp(b.cwd, b.start_root) == 0 || strcmp(b.cwd, FLS_ROOT) == 0) {
+            /* Go up to parent folder inside subfolders; only exit add-in at starting root */
+            if (strcmp(b.cwd, b.start_root) == 0 ||
+                strcmp(b.cwd, ARNOTES_ROOT) == 0 ||
+                strcmp(b.cwd, FLS_ROOT) == 0) {
                 break;
             }
             char parent[MAX_PATH_LEN];
@@ -198,8 +215,10 @@ int main(void)
                 b.status_msg[0] = '\0';
                 browser_load(&b, target);
             } else {
+                char disp[MAX_NAME_LEN];
+                ar_format_display_name(e->name, 0, disp, sizeof(disp));
                 doc_t doc;
-                int err = doc_open(&doc, target, e->name);
+                int err = doc_open(&doc, target, disp);
                 if (err == 0) {
                     viewer_run(&doc);
                     doc_close(&doc);

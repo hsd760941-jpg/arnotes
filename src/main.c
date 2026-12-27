@@ -19,6 +19,14 @@ typedef struct {
     int top;
 } browser_t;
 
+/* Static BSS state & scratch buffers: keeps main() and world-switch paths tiny */
+static browser_t g_browser;
+static fs_entry_t g_entries[MAX_DIR_ENTRIES];
+static doc_t g_doc;
+static char g_casio_path[MAX_PATH_LEN + 16];
+static char g_path_tmp[MAX_PATH_LEN];
+static char g_disp_tmp[MAX_NAME_LEN];
+
 /* SH-4A safe 32-bit unsigned size formatter (no %llu/%lld/%lu) */
 static void format_size(uint32_t bytes, char *out, size_t out_sz)
 {
@@ -60,11 +68,10 @@ static void browser_draw(const browser_t *b)
 {
     r_clear();
 
-    char casio_path[MAX_PATH_LEN + 16];
-    fs_format_casio_path(b->cwd, casio_path, sizeof(casio_path));
+    fs_format_casio_path(b->cwd, g_casio_path, sizeof(g_casio_path));
     char right[24];
     snprintf(right, sizeof(right), "%d items", b->count);
-    r_draw_topbar(casio_path, right);
+    r_draw_topbar(g_casio_path, right);
 
     int has_status = (b->status_msg[0] != '\0');
     int list_top = has_status ? (VIEW_TOP + 18) : VIEW_TOP;
@@ -99,13 +106,12 @@ static void browser_draw(const browser_t *b)
                 drect(0, y, SCREEN_W - 8, y + LINE_H - 1, COL_DIR_BG);
             }
 
-            char disp[MAX_NAME_LEN];
-            ar_format_display_name(e->name, e->is_dir, disp, sizeof(disp));
+            ar_format_display_name(e->name, e->is_dir, g_disp_tmp, sizeof(g_disp_tmp));
 
             if (e->is_dir) {
                 /* Distinct gold/amber [DIR] badge & folder name */
                 r_draw_ascii(8, y + 1, "[DIR]", COL_DIR_BADGE);
-                r_draw_text_box(48, SCREEN_W - 14, y + 1, disp, strlen(disp),
+                r_draw_text_box(48, SCREEN_W - 14, y + 1, g_disp_tmp, strlen(g_disp_tmp),
                                 is_sel ? COL_H1 : COL_DIR, list_top, VIEW_BOTTOM, 1);
             } else {
                 char sz[16];
@@ -117,7 +123,7 @@ static void browser_draw(const browser_t *b)
 
                 r_draw_ascii(8, y + 1, badge, badge_col);
                 r_draw_ascii(SCREEN_W - 12 - sz_w, y + 1, sz, COL_TEXT_DIM);
-                r_draw_text_box(48, SCREEN_W - 18 - sz_w, y + 1, disp, strlen(disp),
+                r_draw_text_box(48, SCREEN_W - 18 - sz_w, y + 1, g_disp_tmp, strlen(g_disp_tmp),
                                 name_col, list_top, VIEW_BOTTOM, 1);
             }
         }
@@ -134,94 +140,85 @@ static void browser_draw(const browser_t *b)
 
 int main(void)
 {
-    browser_t b;
-    memset(&b, 0, sizeof(b));
-    b.entries = (fs_entry_t *)malloc((size_t)MAX_DIR_ENTRIES * sizeof(fs_entry_t));
-    if (!b.entries) {
-        show_error("ARNOTES", "Out of memory.");
-        return 1;
-    }
+    memset(&g_browser, 0, sizeof(g_browser));
+    g_browser.entries = g_entries;
 
     /* Start at \fls0\ARNOTES\ if present, otherwise fall back to \fls0\ */
     if (fs_dir_exists(ARNOTES_ROOT)) {
-        strncpy(b.start_root, ARNOTES_ROOT, MAX_PATH_LEN - 1);
-        browser_load(&b, ARNOTES_ROOT);
+        strncpy(g_browser.start_root, ARNOTES_ROOT, MAX_PATH_LEN - 1);
+        browser_load(&g_browser, ARNOTES_ROOT);
     } else {
-        strncpy(b.start_root, FLS_ROOT, MAX_PATH_LEN - 1);
-        browser_load(&b, FLS_ROOT);
-        snprintf(b.status_msg, sizeof(b.status_msg),
+        strncpy(g_browser.start_root, FLS_ROOT, MAX_PATH_LEN - 1);
+        browser_load(&g_browser, FLS_ROOT);
+        snprintf(g_browser.status_msg, sizeof(g_browser.status_msg),
                  "\\fls0\\ARNOTES\\ not found - showing \\fls0\\");
     }
 
     for (;;) {
-        int has_status = (b.status_msg[0] != '\0');
+        int has_status = (g_browser.status_msg[0] != '\0');
         int list_h = VIEW_BOTTOM - (has_status ? (VIEW_TOP + 18) : VIEW_TOP);
         int rows_vis = list_h / LINE_H;
         if (rows_vis < 1) rows_vis = 1;
 
-        if (b.count > 0) {
-            if (b.sel >= b.count) b.sel = b.count - 1;
-            if (b.sel < b.top) b.top = b.sel;
-            if (b.sel >= b.top + rows_vis) b.top = b.sel - rows_vis + 1;
-            int max_top = b.count - rows_vis;
+        if (g_browser.count > 0) {
+            if (g_browser.sel >= g_browser.count) g_browser.sel = g_browser.count - 1;
+            if (g_browser.sel < g_browser.top) g_browser.top = g_browser.sel;
+            if (g_browser.sel >= g_browser.top + rows_vis) g_browser.top = g_browser.sel - rows_vis + 1;
+            int max_top = g_browser.count - rows_vis;
             if (max_top < 0) max_top = 0;
-            if (b.top > max_top) b.top = max_top;
+            if (g_browser.top > max_top) g_browser.top = max_top;
         } else {
-            b.sel = 0;
-            b.top = 0;
+            g_browser.sel = 0;
+            g_browser.top = 0;
         }
 
-        browser_draw(&b);
+        browser_draw(&g_browser);
 
         key_event_t ev = getkey_opt(GETKEY_DEFAULT | GETKEY_REP_ARROWS, NULL);
         if (ev.type != KEYEV_DOWN && ev.type != KEYEV_HOLD) continue;
 
         if (ev.key == KEY_UP) {
-            if (b.sel > 0) b.sel--;
+            if (g_browser.sel > 0) g_browser.sel--;
         } else if (ev.key == KEY_DOWN) {
-            if (b.sel < b.count - 1) b.sel++;
+            if (g_browser.sel < g_browser.count - 1) g_browser.sel++;
         } else if (ev.key == KEY_F1) {
-            b.sel -= rows_vis;
-            if (b.sel < 0) b.sel = 0;
+            g_browser.sel -= rows_vis;
+            if (g_browser.sel < 0) g_browser.sel = 0;
         } else if (ev.key == KEY_F2) {
-            b.sel += rows_vis;
-            if (b.count > 0 && b.sel >= b.count) b.sel = b.count - 1;
+            g_browser.sel += rows_vis;
+            if (g_browser.count > 0 && g_browser.sel >= g_browser.count) g_browser.sel = g_browser.count - 1;
         } else if (ev.key == KEY_F5) {
             /* Jump directly back to \fls0\ARNOTES\ */
-            b.status_msg[0] = '\0';
+            g_browser.status_msg[0] = '\0';
             if (fs_dir_exists(ARNOTES_ROOT)) {
-                browser_load(&b, ARNOTES_ROOT);
+                browser_load(&g_browser, ARNOTES_ROOT);
             } else {
-                snprintf(b.status_msg, sizeof(b.status_msg),
+                snprintf(g_browser.status_msg, sizeof(g_browser.status_msg),
                          "\\fls0\\ARNOTES\\ folder does not exist.");
             }
         } else if (ev.key == KEY_EXIT || ev.key == KEY_F6) {
             /* Go up to parent folder inside subfolders; only exit add-in at starting root */
-            if (strcmp(b.cwd, b.start_root) == 0 ||
-                strcmp(b.cwd, ARNOTES_ROOT) == 0 ||
-                strcmp(b.cwd, FLS_ROOT) == 0) {
+            if (strcmp(g_browser.cwd, g_browser.start_root) == 0 ||
+                strcmp(g_browser.cwd, ARNOTES_ROOT) == 0 ||
+                strcmp(g_browser.cwd, FLS_ROOT) == 0) {
                 break;
             }
-            char parent[MAX_PATH_LEN];
-            fs_parent_path(b.cwd, parent, sizeof(parent));
-            b.status_msg[0] = '\0';
-            browser_load(&b, parent);
-        } else if (ev.key == KEY_EXE && b.count > 0) {
-            const fs_entry_t *e = &b.entries[b.sel];
-            char target[MAX_PATH_LEN];
-            fs_join_path(b.cwd, e->name, target, sizeof(target));
+            fs_parent_path(g_browser.cwd, g_path_tmp, sizeof(g_path_tmp));
+            g_browser.status_msg[0] = '\0';
+            browser_load(&g_browser, g_path_tmp);
+        } else if (ev.key == KEY_EXE && g_browser.count > 0) {
+            const fs_entry_t *e = &g_browser.entries[g_browser.sel];
+            fs_join_path(g_browser.cwd, e->name, g_path_tmp, sizeof(g_path_tmp));
 
             if (e->is_dir) {
-                b.status_msg[0] = '\0';
-                browser_load(&b, target);
+                g_browser.status_msg[0] = '\0';
+                browser_load(&g_browser, g_path_tmp);
             } else {
-                char disp[MAX_NAME_LEN];
-                ar_format_display_name(e->name, 0, disp, sizeof(disp));
-                doc_t doc;
-                int err = doc_open(&doc, target, disp);
+                ar_format_display_name(e->name, 0, g_disp_tmp, sizeof(g_disp_tmp));
+                int err = doc_open(&g_doc, g_path_tmp, g_disp_tmp);
                 if (err == 0) {
-                    viewer_run(&doc);
-                    doc_close(&doc);
+                    viewer_run(&g_doc);
+                    doc_close(&g_doc);
                 } else if (err == -1) {
                     show_error("Open Error", "Could not open file.");
                 } else if (err == -2) {
@@ -233,6 +230,5 @@ int main(void)
         }
     }
 
-    free(b.entries);
     return 0;
 }

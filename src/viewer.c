@@ -232,6 +232,11 @@ static void doc_run_search(doc_t *doc, const char *query)
     }
 }
 
+/* Static BSS scratch buffers for minimal stack usage */
+static char g_hdr_left[112];
+static uint16_t g_tile_glyphs[16];
+static char g_pick_buf[MAX_SEARCH_LEN];
+
 static void viewer_draw(const doc_t *doc)
 {
     r_clear();
@@ -250,13 +255,12 @@ static void viewer_draw(const doc_t *doc)
         snprintf(right, sizeof(right), "100%%");
     }
 
-    char left[112];
     if (doc->truncated) {
-        snprintf(left, sizeof(left), "%s [512K]", doc->title);
+        snprintf(g_hdr_left, sizeof(g_hdr_left), "%s [512K]", doc->title);
     } else {
-        snprintf(left, sizeof(left), "%s", doc->title);
+        snprintf(g_hdr_left, sizeof(g_hdr_left), "%s", doc->title);
     }
-    r_draw_topbar(left, right);
+    r_draw_topbar(g_hdr_left, right);
 
     int first_line = doc->scroll_y / LINE_H;
     int last_line  = (doc->scroll_y + VIEW_H) / LINE_H + 1;
@@ -443,15 +447,14 @@ static void draw_rect_outline(int x0, int y0, int x1, int y1, uint16_t fill, uin
 
 static void draw_tile_centered(int x0, int y0, int w, int h, const char *utf8, uint16_t col)
 {
-    uint16_t glyphs[16];
-    int n = ar_shape_line(utf8, strlen(utf8), glyphs, 16);
+    int n = ar_shape_line(utf8, strlen(utf8), g_tile_glyphs, 16);
     if (n <= 0) return;
     int tw = 0;
-    for (int i = 0; i < n; i++) tw += font_ar_get(glyphs[i])->width;
+    for (int i = 0; i < n; i++) tw += font_ar_get(g_tile_glyphs[i])->width;
     int tx = x0 + (w - tw) / 2;
     int ty = y0 + (h - FONT_CELL_H) / 2;
     for (int i = 0; i < n; i++) {
-        tx += r_draw_glyph(tx, ty, glyphs[i], col, y0, y0 + h);
+        tx += r_draw_glyph(tx, ty, g_tile_glyphs[i], col, y0, y0 + h);
     }
 }
 
@@ -466,14 +469,13 @@ static void query_append(char *buf, size_t *len, const char *s)
 
 static void viewer_search_dialog(doc_t *doc)
 {
-    char buf[MAX_SEARCH_LEN];
-    strncpy(buf, doc->search_query, MAX_SEARCH_LEN - 1);
-    buf[MAX_SEARCH_LEN - 1] = '\0';
-    size_t len = strlen(buf);
+    strncpy(g_pick_buf, doc->search_query, MAX_SEARCH_LEN - 1);
+    g_pick_buf[MAX_SEARCH_LEN - 1] = '\0';
+    size_t len = strlen(g_pick_buf);
 
     int row = 0;
     int col = 0;
-    int hits = doc_count_matches(doc, buf);
+    int hits = doc_count_matches(doc, g_pick_buf);
 
     for (;;) {
         r_clear();
@@ -491,7 +493,7 @@ static void viewer_search_dialog(doc_t *doc)
         if (len == 0) {
             r_draw_ascii(16, 26, "Pick letters or press 0-9...", COL_TEXT_DIM);
         } else {
-            r_draw_text_box(16, SCREEN_W - 16, 25, buf, len, COL_H1, 23, 44, 0);
+            r_draw_text_box(16, SCREEN_W - 16, 25, g_pick_buf, len, COL_H1, 23, 44, 0);
         }
 
         /* 4x10 Arabic + digit grid */
@@ -539,7 +541,7 @@ static void viewer_search_dialog(doc_t *doc)
         if (ev.key == KEY_EXIT || ev.key == KEY_F5) {
             return;
         } else if (ev.key == KEY_F6) {
-            doc_run_search(doc, buf);
+            doc_run_search(doc, g_pick_buf);
             return;
         } else if (ev.key == KEY_UP) {
             if (row == 0) {
@@ -569,17 +571,17 @@ static void viewer_search_dialog(doc_t *doc)
             col = (col + 1) % maxc;
         } else if (ev.key == KEY_DEL || ev.key == KEY_F3) {
             if (len > 0) {
-                len = utf8_backspace_len(buf, len);
-                buf[len] = '\0';
-                hits = doc_count_matches(doc, buf);
+                len = utf8_backspace_len(g_pick_buf, len);
+                g_pick_buf[len] = '\0';
+                hits = doc_count_matches(doc, g_pick_buf);
             }
         } else if (ev.key == KEY_ACON || ev.key == KEY_F4) {
             len = 0;
-            buf[0] = '\0';
+            g_pick_buf[0] = '\0';
             hits = 0;
         } else if (ev.key == KEY_F2) {
-            query_append(buf, &len, " ");
-            hits = doc_count_matches(doc, buf);
+            query_append(g_pick_buf, &len, " ");
+            hits = doc_count_matches(doc, g_pick_buf);
         } else if (ev.key == KEY_0 || ev.key == KEY_1 || ev.key == KEY_2 ||
                    ev.key == KEY_3 || ev.key == KEY_4 || ev.key == KEY_5 ||
                    ev.key == KEY_6 || ev.key == KEY_7 || ev.key == KEY_8 ||
@@ -599,28 +601,28 @@ static void viewer_search_dialog(doc_t *doc)
             default: break;
             }
             char d[2] = { ch, '\0' };
-            query_append(buf, &len, d);
-            hits = doc_count_matches(doc, buf);
+            query_append(g_pick_buf, &len, d);
+            hits = doc_count_matches(doc, g_pick_buf);
         } else if (ev.key == KEY_EXE || ev.key == KEY_F1) {
             if (row == PICK_ROWS) {
                 if (col == 0) {
-                    doc_run_search(doc, buf);
+                    doc_run_search(doc, g_pick_buf);
                     return;
                 } else if (col == 1) {
-                    query_append(buf, &len, " ");
+                    query_append(g_pick_buf, &len, " ");
                 } else {
-                    len = utf8_backspace_len(buf, len);
-                    buf[len] = '\0';
+                    len = utf8_backspace_len(g_pick_buf, len);
+                    g_pick_buf[len] = '\0';
                 }
             } else if (row == 2 && col == 8) {
-                query_append(buf, &len, " ");
+                query_append(g_pick_buf, &len, " ");
             } else if (row == 2 && col == 9) {
-                len = utf8_backspace_len(buf, len);
-                buf[len] = '\0';
+                len = utf8_backspace_len(g_pick_buf, len);
+                g_pick_buf[len] = '\0';
             } else {
-                query_append(buf, &len, PICK_KEYS[row][col]);
+                query_append(g_pick_buf, &len, PICK_KEYS[row][col]);
             }
-            hits = doc_count_matches(doc, buf);
+            hits = doc_count_matches(doc, g_pick_buf);
         }
     }
 }

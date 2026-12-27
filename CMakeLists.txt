@@ -19,7 +19,7 @@ set(SOURCES
 add_executable(arnotes ${SOURCES})
 
 target_include_directories(arnotes PRIVATE src)
-target_compile_options(arnotes PRIVATE -std=c11 -Wall -Wextra -Os)
+target_compile_options(arnotes PRIVATE -std=c11 -Wall -Wextra -Os -Wstack-usage=512 -Werror=stack-usage -fstack-usage)
 target_link_libraries(arnotes Gint::Gint)
 
 if("${FXSDK_PLATFORM_LONG}" STREQUAL "fxCG50")

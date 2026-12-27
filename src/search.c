@@ -82,22 +82,23 @@ static int decode_and_norm(const char *s, size_t len, uint32_t *out, int max_out
     return n;
 }
 
+static uint32_t g_search_needle[SEARCH_MAX_NEEDLE_CPS];
+static uint32_t g_search_hay[SEARCH_MAX_HAY_CPS];
+
 int search_contains_norm(const char *hay_utf8, size_t hay_len, const char *needle_utf8)
 {
     if (!hay_utf8 || !needle_utf8 || needle_utf8[0] == '\0') return 0;
 
-    uint32_t needle[SEARCH_MAX_NEEDLE_CPS];
-    int nlen = decode_and_norm(needle_utf8, strlen(needle_utf8), needle, SEARCH_MAX_NEEDLE_CPS);
+    int nlen = decode_and_norm(needle_utf8, strlen(needle_utf8), g_search_needle, SEARCH_MAX_NEEDLE_CPS);
     if (nlen <= 0) return 0;
 
-    uint32_t hay[SEARCH_MAX_HAY_CPS];
-    int hlen = decode_and_norm(hay_utf8, hay_len, hay, SEARCH_MAX_HAY_CPS);
+    int hlen = decode_and_norm(hay_utf8, hay_len, g_search_hay, SEARCH_MAX_HAY_CPS);
     if (hlen < nlen) return 0;
 
     int limit = hlen - nlen;
     for (int i = 0; i <= limit; i++) {
         int j = 0;
-        while (j < nlen && hay[i + j] == needle[j]) j++;
+        while (j < nlen && g_search_hay[i + j] == g_search_needle[j]) j++;
         if (j == nlen) return 1;
     }
     return 0;

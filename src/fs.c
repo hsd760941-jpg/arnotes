@@ -105,6 +105,10 @@ int fs_dir_exists(const char *posix_path)
     return 1;
 }
 
+/* Static BSS scratch buffers for minimal stack usage during world-switch VFS calls */
+static char g_full_path[MAX_PATH_LEN];
+static struct stat g_stat_buf;
+
 int fs_list_dir(const char *posix_path, fs_entry_t *entries, int max_entries, int *out_count)
 {
     *out_count = 0;
@@ -113,7 +117,6 @@ int fs_list_dir(const char *posix_path, fs_entry_t *entries, int max_entries, in
 
     int count = 0;
     struct dirent *ent;
-    char full_path[MAX_PATH_LEN];
 
     while ((ent = readdir(dp)) != NULL && count < max_entries) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
@@ -124,11 +127,10 @@ int fs_list_dir(const char *posix_path, fs_entry_t *entries, int max_entries, in
         strncpy(e->name, ent->d_name, MAX_NAME_LEN - 1);
         e->name[MAX_NAME_LEN - 1] = '\0';
 
-        fs_join_path(posix_path, ent->d_name, full_path, sizeof(full_path));
-        struct stat st;
-        if (stat(full_path, &st) == 0) {
-            e->is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
-            e->size = (st.st_size > 0) ? (uint32_t)st.st_size : 0;
+        fs_join_path(posix_path, ent->d_name, g_full_path, sizeof(g_full_path));
+        if (stat(g_full_path, &g_stat_buf) == 0) {
+            e->is_dir = S_ISDIR(g_stat_buf.st_mode) ? 1 : 0;
+            e->size = (g_stat_buf.st_size > 0) ? (uint32_t)g_stat_buf.st_size : 0;
         } else {
             e->is_dir = (ent->d_type == DT_DIR) ? 1 : 0;
             e->size = 0;

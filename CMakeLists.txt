@@ -14,6 +14,7 @@ set(SOURCES
     src/fs.c
     src/search.c
     src/viewer.c
+    src/calc_launcher.c
 )
 
 add_executable(arnotes ${SOURCES})

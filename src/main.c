@@ -1,3 +1,4 @@
+#include "calc_launcher.h"
 #include "config.h"
 #include "fs.h"
 #include "render.h"
@@ -140,6 +141,8 @@ static void browser_draw(const browser_t *b)
 
 int main(void)
 {
+    if (!calc_launcher_run()) return 0;
+
     memset(&g_browser, 0, sizeof(g_browser));
     g_browser.entries = g_entries;
 

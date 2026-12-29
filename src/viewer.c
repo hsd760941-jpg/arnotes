@@ -1,5 +1,6 @@
 #include "viewer.h"
 #include "arabic.h"
+#include "calc_launcher.h"
 #include "font_ar.h"
 #include "fs.h"
 #include "render.h"
@@ -331,14 +332,23 @@ static void viewer_draw(const doc_t *doc)
 static void viewer_headings_menu(doc_t *doc)
 {
     if (doc->heading_count == 0) {
-        r_clear();
-        r_draw_topbar("Headings (0)", "");
-        r_draw_ascii(90, 96, "No '#' headings found.", COL_TEXT_DIM);
-        r_draw_ascii(115, 118, "Press any key...", COL_H2);
-        r_draw_fkeybar("", "", "", "", "", "Back");
-        dupdate();
-        getkey();
-        return;
+        for (;;) {
+            int ar = app_is_arabic();
+            int dir = ar ? 2 : 1;
+            const char *m1 = ar ? "لا توجد عناوين '#'" : "No '#' headings found.";
+            const char *m2 = ar ? "اضغط أي زر للعودة..." : "Press any key...";
+            r_clear();
+            r_draw_topbar(ar ? "Headings (0) [AR]" : "Headings (0)", "");
+            r_draw_text_box(20, SCREEN_W - 20, 96, m1, strlen(m1), COL_TEXT_DIM, VIEW_TOP, VIEW_BOTTOM, dir);
+            r_draw_text_box(20, SCREEN_W - 20, 118, m2, strlen(m2), COL_H2, VIEW_TOP, VIEW_BOTTOM, dir);
+            r_draw_fkeybar("", "", "", "", "", "Back");
+            dupdate();
+            key_event_t ev;
+            int grc = app_getkey(&ev);
+            if (grc < 0) return;
+            if (grc == 0) continue;
+            return;
+        }
     }
 
     int cur_line = doc->scroll_y / LINE_H;
@@ -390,8 +400,10 @@ static void viewer_headings_menu(doc_t *doc)
         r_draw_fkeybar("PgUp", "PgDn", "", "", "", "Back");
         dupdate();
 
-        key_event_t ev = getkey_opt(GETKEY_DEFAULT | GETKEY_REP_ARROWS, NULL);
-        if (ev.type != KEYEV_DOWN && ev.type != KEYEV_HOLD) continue;
+        key_event_t ev;
+        int grc = app_getkey(&ev);
+        if (grc < 0) return;
+        if (grc == 0) continue;
 
         if (ev.key == KEY_EXIT || ev.key == KEY_F6 || ev.key == KEY_F3) {
             return;
@@ -433,6 +445,14 @@ static const char *const PICK_KEYS[PICK_ROWS][PICK_COLS] = {
       "\xD8\xB7", "\xD8\xB8", "\xD8\xB9", "\xD8\xBA", "\xD9\x81" }, /* ز س ش ص ض ط ظ ع غ ف */
     { "\xD9\x82", "\xD9\x83", "\xD9\x84", "\xD9\x85", "\xD9\x86",
       "\xD9\x87", "\xD9\x88", "\xD9\x8A", "SP", "<-" },             /* ق ك ل م ن ه و ي SP <- */
+    { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" },
+};
+
+/* English A-Z + SP + BS + digits 0..9 (shown when OPTN toggles to EN) */
+static const char *const PICK_KEYS_EN[PICK_ROWS][PICK_COLS] = {
+    { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J" },
+    { "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T" },
+    { "U", "V", "W", "X", "Y", "Z", "-", "_", "SP", "<-" },
     { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" },
 };
 
@@ -478,15 +498,18 @@ static void viewer_search_dialog(doc_t *doc)
     int hits = doc_count_matches(doc, g_pick_buf);
 
     for (;;) {
+        int ar = app_is_arabic();
+        const char *const (*grid)[PICK_COLS] = ar ? PICK_KEYS : PICK_KEYS_EN;
+
         r_clear();
 
         char right[24];
         if (len == 0) {
-            snprintf(right, sizeof(right), "Arabic/0-9");
+            snprintf(right, sizeof(right), ar ? "AR / 0-9" : "EN / 0-9");
         } else {
             snprintf(right, sizeof(right), "%d hits", hits);
         }
-        r_draw_topbar("Find in Note", right);
+        r_draw_topbar(ar ? "Find in Note [AR]" : "Find in Note [EN]", right);
 
         /* Query display box */
         draw_rect_outline(9, 23, SCREEN_W - 10, 44, COL_BG_PANEL, COL_ACCENT);
@@ -496,7 +519,7 @@ static void viewer_search_dialog(doc_t *doc)
             r_draw_text_box(16, SCREEN_W - 16, 25, g_pick_buf, len, COL_H1, 23, 44, 0);
         }
 
-        /* 4x10 Arabic + digit grid */
+        /* 4x10 EN/AR + digit grid */
         for (int r = 0; r < PICK_ROWS; r++) {
             for (int c = 0; c < PICK_COLS; c++) {
                 int x0 = PICK_X0 + c * (PICK_CW + PICK_GX);
@@ -513,7 +536,7 @@ static void viewer_search_dialog(doc_t *doc)
                     fg = sel ? COL_H1 : COL_BULLET;
                 }
                 draw_rect_outline(x0, y0, x1, y1, fill, bdr);
-                draw_tile_centered(x0, y0, PICK_CW, PICK_CH, PICK_KEYS[r][c], fg);
+                draw_tile_centered(x0, y0, PICK_CW, PICK_CH, grid[r][c], fg);
             }
         }
 
@@ -523,7 +546,7 @@ static void viewer_search_dialog(doc_t *doc)
         const char *blbl[3] = { "Search (EXE)", "Space", "Backspace" };
         for (int b = 0; b < 3; b++) {
             int sel = (row == PICK_ROWS && col == b);
-            uint16_t fill = (b == 0) ? (sel ? C_RGB(5, 20, 10) : COL_SEARCH_GO)
+            uint16_t fill = (b == 0) ? (sel ? COL_SEARCH_GOSEL : COL_SEARCH_GO)
                                      : (sel ? COL_KEY_SEL : COL_KEY_BG);
             uint16_t bdr  = (b == 0) ? (sel ? COL_H1 : COL_SEARCH_GOBDR)
                                      : (sel ? COL_KEY_SEL_BDR : COL_KEY_BDR);
@@ -535,8 +558,10 @@ static void viewer_search_dialog(doc_t *doc)
         r_draw_fkeybar("Add", "Space", "Del", "Clr", "Back", "Find");
         dupdate();
 
-        key_event_t ev = getkey_opt(GETKEY_DEFAULT | GETKEY_REP_ARROWS, NULL);
-        if (ev.type != KEYEV_DOWN && ev.type != KEYEV_HOLD) continue;
+        key_event_t ev;
+        int grc = app_getkey(&ev);
+        if (grc < 0) return;
+        if (grc == 0) continue;
 
         if (ev.key == KEY_EXIT || ev.key == KEY_F5) {
             return;
@@ -620,7 +645,7 @@ static void viewer_search_dialog(doc_t *doc)
                 len = utf8_backspace_len(g_pick_buf, len);
                 g_pick_buf[len] = '\0';
             } else {
-                query_append(g_pick_buf, &len, PICK_KEYS[row][col]);
+                query_append(g_pick_buf, &len, grid[row][col]);
             }
             hits = doc_count_matches(doc, g_pick_buf);
         }
@@ -632,8 +657,10 @@ void viewer_run(doc_t *doc)
     for (;;) {
         viewer_draw(doc);
 
-        key_event_t ev = getkey_opt(GETKEY_DEFAULT | GETKEY_REP_ARROWS, NULL);
-        if (ev.type != KEYEV_DOWN && ev.type != KEYEV_HOLD) continue;
+        key_event_t ev;
+        int grc = app_getkey(&ev);
+        if (grc < 0) return;
+        if (grc == 0) continue;
 
         int search_active = (doc->search_query[0] != '\0');
 
@@ -697,10 +724,12 @@ void viewer_run(doc_t *doc)
 
         case KEY_F3:
             viewer_headings_menu(doc);
+            if (app_reset_requested()) return;
             break;
 
         case KEY_F4:
             viewer_search_dialog(doc);
+            if (app_reset_requested()) return;
             break;
 
         case KEY_F5:

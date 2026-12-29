@@ -56,13 +56,19 @@ static void browser_load(browser_t *b, const char *path)
 
 static void show_error(const char *title, const char *msg)
 {
-    r_clear();
-    r_draw_topbar(title, "");
-    r_draw_ascii(16, 86, msg, COL_ERR);
-    r_draw_ascii(16, 114, "Press any key to return...", COL_TEXT_DIM);
-    r_draw_fkeybar("", "", "", "", "", "Back");
-    dupdate();
-    getkey();
+    for (;;) {
+        r_clear();
+        r_draw_topbar(title, "");
+        r_draw_ascii(16, 86, msg, COL_ERR);
+        r_draw_ascii(16, 114, "Press any key to return...", COL_TEXT_DIM);
+        r_draw_fkeybar("", "", "", "", "", "Back");
+        dupdate();
+        key_event_t ev;
+        int grc = app_getkey(&ev);
+        if (grc < 0) return;
+        if (grc == 0) continue;
+        return;
+    }
 }
 
 static void browser_draw(const browser_t *b)
@@ -85,8 +91,15 @@ static void browser_draw(const browser_t *b)
     }
 
     if (b->count == 0) {
-        r_draw_ascii(18, list_top + 36, "Folder is empty.", COL_TEXT_DIM);
-        r_draw_ascii(18, list_top + 60, "Copy UTF-8 .txt notes to \\fls0\\ARNOTES\\", COL_H2);
+        int ar = app_is_arabic();
+        int dir = ar ? 2 : 1;
+        const char *m1 = ar ? "المجلد فارغ" : "Folder is empty.";
+        const char *m2 = ar ? "انسخ ملفات txt إلى \\fls0\\ARNOTES\\"
+                            : "Copy UTF-8 .txt notes to \\fls0\\ARNOTES\\";
+        r_draw_text_box(16, SCREEN_W - 16, list_top + 36, m1, strlen(m1),
+                        COL_TEXT_DIM, list_top, VIEW_BOTTOM, dir);
+        r_draw_text_box(16, SCREEN_W - 16, list_top + 60, m2, strlen(m2),
+                        COL_H2, list_top, VIEW_BOTTOM, dir);
     } else {
         for (int r = 0; r < rows_vis; r++) {
             int idx = b->top + r;
@@ -141,97 +154,104 @@ static void browser_draw(const browser_t *b)
 
 int main(void)
 {
-    if (!calc_launcher_run()) return 0;
-
-    memset(&g_browser, 0, sizeof(g_browser));
-    g_browser.entries = g_entries;
-
-    /* Start at \fls0\ARNOTES\ if present, otherwise fall back to \fls0\ */
-    if (fs_dir_exists(ARNOTES_ROOT)) {
-        strncpy(g_browser.start_root, ARNOTES_ROOT, MAX_PATH_LEN - 1);
-        browser_load(&g_browser, ARNOTES_ROOT);
-    } else {
-        strncpy(g_browser.start_root, FLS_ROOT, MAX_PATH_LEN - 1);
-        browser_load(&g_browser, FLS_ROOT);
-        snprintf(g_browser.status_msg, sizeof(g_browser.status_msg),
-                 "\\fls0\\ARNOTES\\ not found - showing \\fls0\\");
-    }
-
     for (;;) {
-        int has_status = (g_browser.status_msg[0] != '\0');
-        int list_h = VIEW_BOTTOM - (has_status ? (VIEW_TOP + 18) : VIEW_TOP);
-        int rows_vis = list_h / LINE_H;
-        if (rows_vis < 1) rows_vis = 1;
+        if (!calc_launcher_run()) return 0;
+        app_clear_reset();
 
-        if (g_browser.count > 0) {
-            if (g_browser.sel >= g_browser.count) g_browser.sel = g_browser.count - 1;
-            if (g_browser.sel < g_browser.top) g_browser.top = g_browser.sel;
-            if (g_browser.sel >= g_browser.top + rows_vis) g_browser.top = g_browser.sel - rows_vis + 1;
-            int max_top = g_browser.count - rows_vis;
-            if (max_top < 0) max_top = 0;
-            if (g_browser.top > max_top) g_browser.top = max_top;
+        memset(&g_browser, 0, sizeof(g_browser));
+        g_browser.entries = g_entries;
+
+        /* Start at \fls0\ARNOTES\ if present, otherwise fall back to \fls0\ */
+        if (fs_dir_exists(ARNOTES_ROOT)) {
+            strncpy(g_browser.start_root, ARNOTES_ROOT, MAX_PATH_LEN - 1);
+            browser_load(&g_browser, ARNOTES_ROOT);
         } else {
-            g_browser.sel = 0;
-            g_browser.top = 0;
+            strncpy(g_browser.start_root, FLS_ROOT, MAX_PATH_LEN - 1);
+            browser_load(&g_browser, FLS_ROOT);
+            snprintf(g_browser.status_msg, sizeof(g_browser.status_msg),
+                     "\\fls0\\ARNOTES\\ not found - showing \\fls0\\");
         }
 
-        browser_draw(&g_browser);
+        for (;;) {
+            int has_status = (g_browser.status_msg[0] != '\0');
+            int list_h = VIEW_BOTTOM - (has_status ? (VIEW_TOP + 18) : VIEW_TOP);
+            int rows_vis = list_h / LINE_H;
+            if (rows_vis < 1) rows_vis = 1;
 
-        key_event_t ev = getkey_opt(GETKEY_DEFAULT | GETKEY_REP_ARROWS, NULL);
-        if (ev.type != KEYEV_DOWN && ev.type != KEYEV_HOLD) continue;
-
-        if (ev.key == KEY_UP) {
-            if (g_browser.sel > 0) g_browser.sel--;
-        } else if (ev.key == KEY_DOWN) {
-            if (g_browser.sel < g_browser.count - 1) g_browser.sel++;
-        } else if (ev.key == KEY_F1) {
-            g_browser.sel -= rows_vis;
-            if (g_browser.sel < 0) g_browser.sel = 0;
-        } else if (ev.key == KEY_F2) {
-            g_browser.sel += rows_vis;
-            if (g_browser.count > 0 && g_browser.sel >= g_browser.count) g_browser.sel = g_browser.count - 1;
-        } else if (ev.key == KEY_F5) {
-            /* Jump directly back to \fls0\ARNOTES\ */
-            g_browser.status_msg[0] = '\0';
-            if (fs_dir_exists(ARNOTES_ROOT)) {
-                browser_load(&g_browser, ARNOTES_ROOT);
+            if (g_browser.count > 0) {
+                if (g_browser.sel >= g_browser.count) g_browser.sel = g_browser.count - 1;
+                if (g_browser.sel < g_browser.top) g_browser.top = g_browser.sel;
+                if (g_browser.sel >= g_browser.top + rows_vis) g_browser.top = g_browser.sel - rows_vis + 1;
+                int max_top = g_browser.count - rows_vis;
+                if (max_top < 0) max_top = 0;
+                if (g_browser.top > max_top) g_browser.top = max_top;
             } else {
-                snprintf(g_browser.status_msg, sizeof(g_browser.status_msg),
-                         "\\fls0\\ARNOTES\\ folder does not exist.");
+                g_browser.sel = 0;
+                g_browser.top = 0;
             }
-        } else if (ev.key == KEY_EXIT || ev.key == KEY_F6) {
-            /* Go up to parent folder inside subfolders; only exit add-in at starting root */
-            if (strcmp(g_browser.cwd, g_browser.start_root) == 0 ||
-                strcmp(g_browser.cwd, ARNOTES_ROOT) == 0 ||
-                strcmp(g_browser.cwd, FLS_ROOT) == 0) {
-                break;
-            }
-            fs_parent_path(g_browser.cwd, g_path_tmp, sizeof(g_path_tmp));
-            g_browser.status_msg[0] = '\0';
-            browser_load(&g_browser, g_path_tmp);
-        } else if (ev.key == KEY_EXE && g_browser.count > 0) {
-            const fs_entry_t *e = &g_browser.entries[g_browser.sel];
-            fs_join_path(g_browser.cwd, e->name, g_path_tmp, sizeof(g_path_tmp));
 
-            if (e->is_dir) {
+            browser_draw(&g_browser);
+
+            key_event_t ev;
+            int grc = app_getkey(&ev);
+            if (grc < 0) break;
+            if (grc == 0) continue;
+
+            if (ev.key == KEY_UP) {
+                if (g_browser.sel > 0) g_browser.sel--;
+            } else if (ev.key == KEY_DOWN) {
+                if (g_browser.sel < g_browser.count - 1) g_browser.sel++;
+            } else if (ev.key == KEY_F1) {
+                g_browser.sel -= rows_vis;
+                if (g_browser.sel < 0) g_browser.sel = 0;
+            } else if (ev.key == KEY_F2) {
+                g_browser.sel += rows_vis;
+                if (g_browser.count > 0 && g_browser.sel >= g_browser.count) g_browser.sel = g_browser.count - 1;
+            } else if (ev.key == KEY_F5) {
+                /* Jump directly back to \fls0\ARNOTES\ */
+                g_browser.status_msg[0] = '\0';
+                if (fs_dir_exists(ARNOTES_ROOT)) {
+                    browser_load(&g_browser, ARNOTES_ROOT);
+                } else {
+                    snprintf(g_browser.status_msg, sizeof(g_browser.status_msg),
+                             "\\fls0\\ARNOTES\\ folder does not exist.");
+                }
+            } else if (ev.key == KEY_EXIT || ev.key == KEY_F6) {
+                /* Go up to parent folder inside subfolders; return to calc launcher at root */
+                if (strcmp(g_browser.cwd, g_browser.start_root) == 0 ||
+                    strcmp(g_browser.cwd, ARNOTES_ROOT) == 0 ||
+                    strcmp(g_browser.cwd, FLS_ROOT) == 0) {
+                    break;
+                }
+                fs_parent_path(g_browser.cwd, g_path_tmp, sizeof(g_path_tmp));
                 g_browser.status_msg[0] = '\0';
                 browser_load(&g_browser, g_path_tmp);
-            } else {
-                ar_format_display_name(e->name, 0, g_disp_tmp, sizeof(g_disp_tmp));
-                int err = doc_open(&g_doc, g_path_tmp, g_disp_tmp);
-                if (err == 0) {
-                    viewer_run(&g_doc);
-                    doc_close(&g_doc);
-                } else if (err == -1) {
-                    show_error("Open Error", "Could not open file.");
-                } else if (err == -2) {
-                    show_error("Memory Error", "Not enough RAM to load file.");
+            } else if (ev.key == KEY_EXE && g_browser.count > 0) {
+                const fs_entry_t *e = &g_browser.entries[g_browser.sel];
+                fs_join_path(g_browser.cwd, e->name, g_path_tmp, sizeof(g_path_tmp));
+
+                if (e->is_dir) {
+                    g_browser.status_msg[0] = '\0';
+                    browser_load(&g_browser, g_path_tmp);
                 } else {
-                    show_error("Read Error", "Failed while reading file.");
+                    ar_format_display_name(e->name, 0, g_disp_tmp, sizeof(g_disp_tmp));
+                    int err = doc_open(&g_doc, g_path_tmp, g_disp_tmp);
+                    if (err == 0) {
+                        viewer_run(&g_doc);
+                        doc_close(&g_doc);
+                        if (app_reset_requested()) break;
+                    } else if (err == -1) {
+                        show_error("Open Error", "Could not open file.");
+                        if (app_reset_requested()) break;
+                    } else if (err == -2) {
+                        show_error("Memory Error", "Not enough RAM to load file.");
+                        if (app_reset_requested()) break;
+                    } else {
+                        show_error("Read Error", "Failed while reading file.");
+                        if (app_reset_requested()) break;
+                    }
                 }
             }
         }
     }
-
-    return 0;
 }
